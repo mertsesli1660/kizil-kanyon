@@ -38,7 +38,8 @@ p{margin:8px;padding:0 8px}
 <div id="net" hidden></div><button id="gear" title="Ayarlar (Esc)">⚙️</button>
 <div id="set" hidden><div><h2>Tuş ayarları</h2><p id="tabs"></p><div id="rows"></div><button id="def">Varsayılana Sıfırla</button><button id="shut">Kapat</button></div></div>
 <div style="position:relative;max-width:1100px;margin:auto"><canvas id="c" width="960" height="540" hidden></canvas><button id="shopbtn" hidden>★ Güçlendirme</button><div id="shop" hidden></div><button id="retry" hidden style="position:absolute;left:50%;bottom:14%;transform:translateX(-50%)"></button></div>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
 <script>
 const $=i=>document.getElementById(i),cv=$('c'),x=cv.getContext('2d'),G=480,R=Math.random;
 let plats,traps,L=0,over,ulti0,kills,frames,crystal,item,banner,bn;
@@ -121,7 +122,10 @@ function virt(c){
  return ALT[c]||null;
 }
 function press(k,v){if(v){if(!down[k])hit[k]=1;down[k]=1}else down[k]=0}
-function input(k,v){if(mode=='online'&&guest){if(!!down[k]!=!!v){down[k]=v;if(conn&&conn.open)conn.send({k,v})}}else press(k,v)}
+function input(k,v){if(mode=='online'&&guest){if(!!down[k]!=!!v){down[k]=v;if(v){ci.d[k]=1;ci.n[k]=(ci.n[k]||0)+1}else delete ci.d[k];sendInput()}}else press(k,v)}
+let db,ref,joined=false,ci,got,pend=0;
+const fail=e=>{info('Firebase hatası: '+e.message);$('info').style.color='#ff5566';if(on){$('net').hidden=false;$('net').textContent='🔴 '+e.message}};
+const sendInput=()=>{if(ref)ref.child('clientInput').set(ci).catch(fail)};
 function panelSet(){
  $('tabs').innerHTML='';for(const[k,n]of[['online','Online'],['p1','Test: Savaşçı'],['p2','Test: Şifacı']]){const b=document.createElement('button');b.textContent=(tab==k?'● ':'')+n;b.onclick=()=>{tab=k;wait=null;panelSet()};$('tabs').append(b)}
  $('rows').innerHTML='';for(const a in B[tab]){const p=document.createElement('p'),b=document.createElement('button');p.textContent=ACT[a]+(a=='g'&&tab=='online'?' – Şifacı':'')+': '+(wait==a?'Bir tuşa basın...':kn(B[tab][a]));b.textContent='Değiştir';b.onclick=()=>{b.blur();wait=a;panelSet()};p.append(b);$('rows').append(p)}
@@ -403,49 +407,62 @@ function loop(now){
  while(acc>=1000/60){acc-=1000/60;ticks++;
   if(client){for(const o of[...P,...E]){o.x+=(o.tx-o.x)*.5;o.y+=(o.ty-o.y)*.5}cam+=(apply.cam-cam)*.5}
   else if(mode=='online'||$('set').hidden&&$('shop').hidden){step();hit={}}
-  if(mode=='online'&&conn&&conn.open){const dc=conn.dataChannel;if(client){if(ticks%30==0)conn.send({ping:1})}else if(ticks%2==0&&!(dc&&dc.bufferedAmount>100000))conn.send(snap())}
+  if(mode=='online'&&!client&&ref&&joined&&ticks%3==0&&pend<3){pend++;ref.child('state').set(snap()).then(()=>pend--,e=>{pend--;fail(e)})}
  }
- shopUI();if(mode=='online')status(conn&&conn.open&&Date.now()-seen<3000);
+ shopUI();if(mode=='online')status(client?Date.now()-seen<3000:joined);
  draw();requestAnimationFrame(loop);
 }
 const status=ok=>{$('net').hidden=false;$('net').textContent=ok?'🟢 Bağlı':'🔴 Bağlantı koptu'};
 function begin(){$('menu').hidden=true;cv.hidden=false;on=true;down={};hit={};requestAnimationFrame(n=>{last=n;loop(n)})}
-const name=(id,d)=>$(id).value.trim()||d,info=m=>$('info').textContent=m,ROLE=['Savaşçı','Şifacı'];
+const name=(id,d)=>$(id).value.trim()||d,info=m=>{$('info').style.color='';$('info').textContent=m},ROLE=['Savaşçı','Şifacı'];
 const show=id=>{for(const i of['main','create','lobby','joinS','test'])$(i).hidden=i!=id;info('')};
 let pick=0,pickD=1;
 const difs=document.getElementsByClassName?.('dif')||[];[...difs].forEach((b,i)=>b.onclick=()=>{pickD=i%3;[...difs].forEach((o,j)=>o.className='dif alt'+(j%3==pickD?' sel':''))});
-function stop(){if(peer)peer.destroy();peer=conn=null;mode='test';guest=false}
+function stop(){if(ref){const r=guest?ref.child('clientJoined'):ref;ref.off();ref.child('clientJoined').off();ref.child('clientInput').off();ref.child('state').off();r.onDisconnect().cancel();r.remove().catch(fail)}ref=null;joined=false;mode='test';guest=false}
 function choose(n){pick=n;$('r0').className=n?'alt':'alt sel';$('r1').className=n?'alt sel':'alt'}
 $('r0').onclick=()=>choose(0);$('r1').onclick=()=>choose(1);
 $('bcreate').onclick=()=>show('create');$('bjoin').onclick=()=>show('joinS');$('btest').onclick=()=>{$('n1').value=name('nm','');show('test')};
 for(const b of document.getElementsByClassName?.('back')||[])b.onclick=()=>{stop();show('main')};
 $('shopbtn').onclick=()=>{$('shopbtn').blur();$('shop').hidden=false;sig=''};
-$('shop').onclick=e=>{const k=e.target.dataset.k;if(!k)return;e.target.blur();if(k=='x')$('shop').hidden=true;else if(mode=='online'&&guest){if(conn&&conn.open)conn.send({buy:k})}else buy(k)};
+$('shop').onclick=e=>{const k=e.target.dataset.k;if(!k)return;e.target.blur();if(k=='x')$('shop').hidden=true;else if(mode=='online'&&guest){{ci.buy=k;ci.bn++;sendInput()}}else buy(k)};
 $('gear').onclick=()=>{$('gear').blur();settings(true)};$('shut').onclick=()=>settings(false);$('def').onclick=()=>{B=copy(DEF);store();wait=null;panelSet()};
 $('go').onclick=()=>{D=pickD;mode='test';role=0;guest=false;names=[name('n1','Savaşçı'),name('n2','Şifacı')];$('go').blur();reset();begin()};
 $('retry').onclick=()=>{$('retry').blur();if(mode=='online'&&guest){input('Enter',1);input('Enter',0)}else retry()};
-function newPeer(id){
- if(typeof Peer=='undefined'){info('Online mod bu önizlemede çalışmaz: HTML dosyasını indirip tarayıcıda açın.');return}
- if(peer)peer.destroy();conn=null;peer=new Peer(id);
- peer.on('error',e=>info(e.type=='peer-unavailable'?'Bu kodda bir oda yok.':'Bağlantı hatası: '+e.type));return peer;
+function fire(){
+ if(typeof firebase=='undefined'){info('Online mod bu önizlemede çalışmaz: HTML dosyasını indirip tarayıcıda açın.');return}
+ if(!db){firebase.initializeApp({databaseURL:'https://kizil-kanyon-default-rtdb.europe-west1.firebasedatabase.app/'});db=firebase.database()}return db;
 }
-function openRoom(){
- const code=String(1000+Math.random()*9000|0);if(!newPeer('kizilkanyon-'+code))return;mode='online';guest=false;role=pick;D=pickD;
- show('lobby');$('code').textContent='····';$('copy').hidden=true;
- const theirs=()=>[...Object.values(KEYS[1-role]),...(role?[]:['ArrowDown'])];
- peer.on('open',()=>{$('code').textContent=code;$('copy').hidden=false});
- peer.on('error',e=>{if(e.type=='unavailable-id')openRoom()});
- peer.on('connection',c=>{if(conn&&conn.open){c.on('open',()=>c.close());return}conn=c;
-  c.on('data',d=>{seen=Date.now();if(d.hello!=null){names=[];names[role]=name('nm',ROLE[role]);names[1-role]=String(d.hello).slice(0,12)||ROLE[1-role];if(!on){reset();begin()}}else if(d.buy){if(!role)buy(d.buy)}else if([...theirs(),'Enter'].includes(d.k))press(d.k,d.v)});
-  c.on('close',()=>{for(const k of theirs())down[k]=0})});
+async function openRoom(){
+ if(!fire())return;stop();show('lobby');$('code').textContent='····';$('copy').hidden=true;
+ try{let code,r;do{code=String(1000+Math.random()*9000|0);r=db.ref('rooms/'+code)}while((await r.once('value')).exists());
+  mode='online';guest=false;role=pick;D=pickD;ref=r;
+  await r.onDisconnect().remove();
+  await r.set({hostName:name('nm',ROLE[role]),hostRole:role,difficulty:D,status:'waiting',state:null,clientInput:null});
+  if(ref!==r){r.remove();return}
+  $('code').textContent=code;$('copy').hidden=false;
+  const theirs=[...Object.values(KEYS[1-role]),...(role?[]:['ArrowDown']),'Enter'];let last={},bn=0;
+  const release=()=>{for(const k of theirs)down[k]=0;last={};bn=0};
+  r.child('clientJoined').on('value',v=>{const c=v.val();joined=!!(c&&c.joined);if(!joined){release();return}
+   names=[];names[role]=name('nm',ROLE[role]);names[1-role]=String(c.name||'').slice(0,12)||ROLE[1-role];
+   if(!on){reset();r.child('status').set('playing').catch(fail);begin()}},fail);
+  r.child('clientInput').on('value',v=>{const c=v.val();if(!c)return;const n=c.n||{},d=c.d||{};
+   for(const k of theirs){if((n[k]||0)>(last[k]||0))hit[k]=1;down[k]=d[k]?1:0}last=n;
+   if((c.bn||0)>bn){bn=c.bn;if(!role)buy(c.buy)}},fail);
+ }catch(e){fail(e)}
 }
 $('host').onclick=openRoom;
 $('copy').onclick=()=>navigator.clipboard?.writeText($('code').textContent).then(()=>info('Kod kopyalandı.'),()=>info('Kodu elle kopyalayın.'));
-$('join').onclick=()=>{
+$('join').onclick=async()=>{
  const code=$('jc').value.trim();if(!/^\d{4}$/.test(code)){info('4 haneli oda kodunu yaz.');return}
- if(!newPeer())return;mode='online';guest=true;info('Bağlanılıyor...');
- peer.on('open',()=>{conn=peer.connect('kizilkanyon-'+code,{reliable:true});conn.on('open',()=>conn.send({hello:$('nm').value.trim()}));
-  conn.on('data',d=>{seen=Date.now();apply(d);if(!on)begin()})});
+ if(!fire())return;stop();info('Bağlanılıyor...');
+ try{const r=db.ref('rooms/'+code),room=(await r.once('value')).val();
+  if(!room||!room.status){info('Oda bulunamadı');$('info').style.color='#ff5566';return}
+  if(room.clientJoined){info('Bu oda dolu.');return}
+  mode='online';guest=true;ref=r;ci={d:{},n:{},buy:'',bn:0};got=false;
+  const c=r.child('clientJoined');await c.onDisconnect().remove();await r.child('clientInput').remove();
+  await c.set({name:$('nm').value.trim(),joined:true});
+  r.child('state').on('value',v=>{const j=v.val();if(j){got=true;seen=Date.now();apply(j);if(!on)begin()}else if(got)seen=0},fail);
+ }catch(e){fail(e)}
 };
 $('jc').onkeydown=e=>{if(e.key=='Enter')$('join').onclick()};
 </script></body></html>
